@@ -112,7 +112,19 @@ button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 
 <script>
 const $ = s => document.querySelector(s);
-const PAGE = new URLSearchParams(location.search).get("page") || "join";   // join / index / docs / signup
+// join / index / docs / signup
+// LINE 有時會先把參數包在 liff.state 裡（例如 ?liff.state=%3Fpage%3Dsignup），兩種都要讀
+function readPage(){
+  const q = new URLSearchParams(location.search);
+  let p = q.get("page");
+  const st = q.get("liff.state");
+  if (!p && st) {
+    const inner = st.indexOf("?") >= 0 ? st.slice(st.indexOf("?") + 1) : st;
+    p = new URLSearchParams(inner).get("page");
+  }
+  return p || "join";
+}
+const PAGE = readPage();
 let idToken = null;
 const DIAG = [];
 const log = m => DIAG.push(m);
