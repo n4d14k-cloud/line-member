@@ -114,17 +114,18 @@ button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 const $ = s => document.querySelector(s);
 // join / index / docs / signup
 // LINE 有時會先把參數包在 liff.state 裡（例如 ?liff.state=%3Fpage%3Dsignup），兩種都要讀
-function readPage(){
+function readParam(name){
   const q = new URLSearchParams(location.search);
-  let p = q.get("page");
+  let v = q.get(name);
   const st = q.get("liff.state");
-  if (!p && st) {
+  if (!v && st) {
     const inner = st.indexOf("?") >= 0 ? st.slice(st.indexOf("?") + 1) : st;
-    p = new URLSearchParams(inner).get("page");
+    v = new URLSearchParams(inner).get(name);
   }
-  return p || "join";
+  return v;
 }
-const PAGE = readPage();
+const PAGE = readParam("page") || "join";
+const GATETEST = readParam("gatetest") === "1";   // 測試用：讓 Apps Script 在第一階段也把關
 let idToken = null;
 const DIAG = [];
 const log = m => DIAG.push(m);
@@ -157,11 +158,11 @@ function goTo(r){
   step("go", "active");
   location.href = r.url
     ? r.url
-    : `${GAS_URL}?t=${encodeURIComponent(r.nonce)}&page=${encodeURIComponent(PAGE)}`;
+    : `${GAS_URL}?t=${encodeURIComponent(r.nonce)}&page=${encodeURIComponent(PAGE)}` + (GATETEST ? "&gatetest=1" : "");
 }
 
 async function main(){
-  log("page = " + PAGE);
+  log("page = " + PAGE + (GATETEST ? "（gatetest）" : ""));
   log("LIFF_ID = " + LIFF_ID);
 
   step("init", "active");
