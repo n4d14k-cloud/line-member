@@ -73,6 +73,7 @@ button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     <li data-step="go"     data-state="pending"><span class="dot"></span>前往頁面</li>
   </ul>
   <p class="err" id="check-err" hidden></p>
+  <button id="relogin-btn" hidden>重新登入</button>
   <pre id="diag" hidden></pre>
 </section>
 
@@ -112,7 +113,8 @@ button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 
 <script>
 const $ = s => document.querySelector(s);
-// join / index / docs / signup
+
+// ── 讀取網址參數 ───────────────────────────────────
 // LINE 有時會先把參數包在 liff.state 裡（例如 ?liff.state=%3Fpage%3Dsignup），兩種都要讀
 function readParam(name){
   const q = new URLSearchParams(location.search);
@@ -124,8 +126,8 @@ function readParam(name){
   }
   return v;
 }
-const PAGE = readParam("page") || "join";
-const GATETEST = readParam("gatetest") === "1";   // 測試用：讓 Apps Script 在第一階段也把關
+const PAGE = readParam("page") || "join";            // join / index / docs / signup
+const GATETEST = readParam("gatetest") === "1";      // 測試用：讓 Apps Script 在第一階段也把關
 let idToken = null;
 const DIAG = [];
 const log = m => DIAG.push(m);
@@ -142,6 +144,72 @@ function fail(n, msg){
   $("#diag").hidden = false;
 }
 
+// ── sessionStorage（某些瀏覽器會擋，一律包 try）─────
+const ss = {
+  get(k){ try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v){ try { sessionStorage.setItem(k, v); } catch (e) {} },
+  del(k){ try { sessionStorage.removeItem(k); } catch (e) {} }
+};
+
+// ── 重新登入 ──────────────────────────────────────
+// 電腦瀏覽器會記住之前的 LINE 登入，舊的 ID token 約一小時就失效。
+// 只要 LINE 不接受目前的登入（不論原因），就自動登出再登入一次；
+// 兩分鐘內最多自動一次，避免無限循環，之後改為顯示「重新登入」按鈕。
+const RELOGIN_KEY = "gate_relogin_at";
+const DRAFT_KEY   = "gate_form_draft";
+
+// 回到這一頁的乾淨網址（去掉登入過程留下的 code/state 等參數）
+function returnUrl(){
+  const q = new URLSearchParams();
+  q.set("page", PAGE);
+  if (GATETEST) q.set("gatetest", "1");
+  return location.origin + location.pathname + "?" + q.toString();
+}
+
+function saveDraft(){
+  if ($("#view-form").hidden) return;
+  ss.set(DRAFT_KEY, JSON.stringify({
+    name: $("#f-name").value, phone: $("#f-phone").value,
+    email: $("#f-email").value, consent: $("#f-consent").checked
+  }));
+}
+function restoreDraft(){
+  const raw = ss.get(DRAFT_KEY);
+  if (!raw) return;
+  try {
+    const d = JSON.parse(raw);
+    $("#f-name").value = d.name || ""; $("#f-phone").value = d.phone || "";
+    $("#f-email").value = d.email || ""; $("#f-consent").checked = !!d.consent;
+  } catch (e) {}
+}
+
+function relogin(reason){
+  log("重新登入：" + reason);
+  ss.set(RELOGIN_KEY, String(Date.now()));
+  saveDraft();                                   // 填到一半的表單不會不見
+  try { if (liff.isLoggedIn()) liff.logout(); } catch (e) {}
+  liff.login({ redirectUri: returnUrl() });
+}
+
+// LINE 不接受目前的登入時呼叫
+function handleBadLogin(stepName, reason){
+  log("登入無效：" + reason);
+  if (liff.isInClient()) {
+    // LINE App 內每次開啟都會拿到新的登入，通常不會發生；請使用者重開即可
+    return fail(stepName, "登入已失效，請關閉此頁後從 LINE 選單重新開啟。");
+  }
+  const last = +ss.get(RELOGIN_KEY) || 0;
+  if (Date.now() - last > 120000) return relogin(reason);
+  fail(stepName, "登入已失效，請點下方按鈕重新登入。");
+  $("#relogin-btn").hidden = false;
+}
+
+function tokenLooksExpired(){
+  const d = liff.getDecodedIDToken();
+  return !!(d && d.exp && d.exp * 1000 < Date.now() + 60000);
+}
+
+// ── 呼叫 Apps Script ─────────────────────────────
 // Content-Type 必須是 text/plain，否則會觸發 Apps Script 不支援的 CORS preflight
 async function callGas(payload){
   const res = await fetch(GAS_URL, {
@@ -156,11 +224,13 @@ async function callGas(payload){
 // 前往目的地：報名課程直接給表單網址；其他頁面用一次性通行碼
 function goTo(r){
   step("go", "active");
+  ss.del(DRAFT_KEY);
   location.href = r.url
     ? r.url
     : `${GAS_URL}?t=${encodeURIComponent(r.nonce)}&page=${encodeURIComponent(PAGE)}` + (GATETEST ? "&gatetest=1" : "");
 }
 
+// ── 主流程 ────────────────────────────────────────
 async function main(){
   log("page = " + PAGE + (GATETEST ? "（gatetest）" : ""));
   log("LIFF_ID = " + LIFF_ID);
@@ -177,28 +247,13 @@ async function main(){
   step("init", "done");
 
   step("token", "active");
-  if (!liff.isLoggedIn()) { log("未登入 → 導向登入"); liff.login({ redirectUri: location.href }); return; }
+  if (!liff.isLoggedIn()) { log("未登入 → 導向登入"); liff.login({ redirectUri: returnUrl() }); return; }
   idToken = liff.getIDToken();
   log("idToken = " + (idToken ? "OK" : "null（LIFF 的 Scope 需勾選 openid）"));
   if (!idToken) return fail("token", "登入權限不足，請聯絡管理員。");
-
-  // 電腦瀏覽器會記住舊的登入，ID token 約一小時就過期 → 自動重新登入一次
   const dec = liff.getDecodedIDToken();
-  const expired = dec && dec.exp * 1000 < Date.now() + 60000;
-  log("idToken 到期 = " + (dec ? new Date(dec.exp * 1000).toLocaleString() : "?") + (expired ? "（已過期）" : ""));
-  if (expired && !liff.isInClient()) {
-    let tried = false;
-    try { tried = sessionStorage.getItem("relogin") === "1"; } catch (e) {}
-    if (!tried) {
-      try { sessionStorage.setItem("relogin", "1"); } catch (e) {}
-      log("已過期 → 重新登入");
-      liff.logout();
-      liff.login({ redirectUri: location.href });
-      return;
-    }
-    log("重新登入後仍過期（請檢查電腦時間是否正確）");
-  }
-  try { sessionStorage.removeItem("relogin"); } catch (e) {}
+  log("idToken 到期 = " + (dec && dec.exp ? new Date(dec.exp * 1000).toLocaleString() : "?"));
+  if (tokenLooksExpired()) return handleBadLogin("token", "本機判斷已過期");
   step("token", "done");
 
   step("member", "active");
@@ -206,18 +261,25 @@ async function main(){
   try { r = await callGas({ action: "check", idToken, page: PAGE }); }
   catch (e) { log("check 失敗：" + e.message); return fail("member", "連線逾時，請檢查網路後重試。"); }
   log("check 回應：" + JSON.stringify(r));
+  if (!r.ok && r.code === "TOKEN_INVALID") return handleBadLogin("member", "LINE 回覆：" + (r.detail || "?"));
   if (!r.ok) return fail("member", r.error || "驗證失敗，請重新開啟此頁面。");
+  ss.del(RELOGIN_KEY);                            // 登入正常，重置
   step("member", "done");
 
   if (PAGE === "join") {
-    if (r.member) { $("#done-msg").textContent = r.name + " 您好，您已是會員，不需要重複登錄。"; show("done"); }
-    else show("form");
+    if (r.member) { ss.del(DRAFT_KEY); $("#done-msg").textContent = r.name + " 您好，您已是會員，不需要重複登錄。"; show("done"); }
+    else { restoreDraft(); show("form"); }
     return;
   }
 
   if (r.member) goTo(r);
-  else { $("#gate-notice").hidden = false; show("form"); }
+  else { $("#gate-notice").hidden = false; restoreDraft(); show("form"); }
 }
+
+$("#relogin-btn").addEventListener("click", () => {
+  ss.del(RELOGIN_KEY);
+  relogin("使用者按下重新登入");
+});
 
 $("#submit").addEventListener("click", async () => {
   const name  = $("#f-name").value.trim();
@@ -231,10 +293,15 @@ $("#submit").addEventListener("click", async () => {
     : !$("#f-consent").checked ? "請勾選同意後再送出。" : null;
   if (bad) { err.textContent = bad; err.hidden = false; return; }
 
+  // 表單開著太久，登入可能已過期 → 先重新登入（填好的資料會保留）
+  if (tokenLooksExpired()) return handleBadLogin("member", "送出前發現已過期");
+
   err.hidden = true; btn.disabled = true; btn.textContent = "登錄中…";
   try {
     const r = await callGas({ action: "join", idToken, name, phone, email, page: PAGE });
+    if (!r.ok && r.code === "TOKEN_INVALID") return handleBadLogin("member", "LINE 回覆：" + (r.detail || "?"));
     if (!r.ok) throw new Error(r.error || "登錄失敗");
+    ss.del(RELOGIN_KEY); ss.del(DRAFT_KEY);
     if (PAGE === "join") { $("#done-msg").textContent = r.name + " 您好，已完成登錄，感謝您的填寫。"; show("done"); }
     else goTo(r);
   } catch (e) {
