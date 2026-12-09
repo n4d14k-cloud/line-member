@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>會員驗證</title>
+
+<script>
+  // ════════════════════════════════════════════════
+  //  只需要填這兩個值
+  // ════════════════════════════════════════════════
+  const LIFF_ID = "2010962035-YmHB3mdq";                            // LINE Developers → LIFF
+  const GAS_URL = "https://script.google.com/macros/s/AKfycbwrgMn6JyKqmauGehpo-3YJB5NWFp-sqAOwA5gwhgwP_jk41AleXvXIylwz4seKuRQ/exec";  // Apps Script /exec 網址
+</script>
+
+<script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+:root{--ink:#1c1c1e;--ink2:#48484a;--ink3:#8e8e93;--bg:#f5f4ef;--card:#fff;
+      --accent:#0E7C66;--line:#e3e1d9;--warn:#b4472e}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--bg)}
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC",
+     "Microsoft JhengHei",sans-serif;color:var(--ink);line-height:1.7;
+     -webkit-font-smoothing:antialiased;
+     padding:32px 20px calc(48px + env(safe-area-inset-bottom));max-width:520px;margin:0 auto}
+.eyebrow{font-size:11px;letter-spacing:.18em;color:var(--ink3);font-weight:600;margin-bottom:6px}
+h1{font-size:22px;font-weight:700;letter-spacing:-.01em;margin-bottom:6px}
+.lede{font-size:14px;color:var(--ink2);margin-bottom:26px}
+.trace{list-style:none}
+.trace li{display:flex;align-items:center;gap:11px;padding:11px 0;border-bottom:1px solid var(--line);
+          font-size:14px;color:var(--ink3);transition:color .25s}
+.trace li:last-child{border-bottom:0}
+.dot{flex:none;width:9px;height:9px;border-radius:50%;border:1.5px solid var(--line);transition:all .25s}
+.trace li[data-state="active"]{color:var(--ink);font-weight:600}
+.trace li[data-state="active"] .dot{border-color:var(--accent);background:var(--accent);animation:pulse 1.1s ease-in-out infinite}
+.trace li[data-state="done"]{color:var(--ink)}
+.trace li[data-state="done"] .dot{border-color:var(--accent);background:var(--accent)}
+.trace li[data-state="fail"]{color:var(--warn)}
+.trace li[data-state="fail"] .dot{border-color:var(--warn);background:var(--warn)}
+@keyframes pulse{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.trace li[data-state="active"] .dot{animation:none}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+.field{margin-bottom:16px}
+label{display:block;font-size:13px;font-weight:600;margin-bottom:6px}
+.req{color:var(--warn);margin-left:2px}
+input[type=text],input[type=tel],input[type=email]{width:100%;padding:12px 13px;font-size:16px;
+  border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font-family:inherit}
+input:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:transparent}
+.hint{font-size:12px;color:var(--ink3);margin-top:5px}
+.consent{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--ink2)}
+.consent input{margin-top:5px;flex:none;width:16px;height:16px;accent-color:var(--accent)}
+button{width:100%;padding:14px;font-size:16px;font-weight:600;font-family:inherit;color:#fff;
+  background:var(--accent);border:0;border-radius:9px;margin-top:20px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.err{color:var(--warn);font-size:13px;margin-top:12px;padding:11px 13px;background:#fbf0ed;border-radius:8px}
+.notice{font-size:13px;background:#eaf3f0;border-left:3px solid var(--accent);padding:11px 13px;margin-bottom:22px}
+#diag{margin-top:16px;padding:12px;background:#2b2b2b;color:#d6d6d6;border-radius:8px;font-size:11px;
+  line-height:1.6;white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Menlo,monospace}
+[hidden]{display:none !important}
+</style>
+</head>
+<body>
+
+<section id="view-check">
+  <p class="eyebrow">會員驗證</p>
+  <h1>正在確認您的資格</h1>
+  <p class="lede">請稍候，不需要任何操作。</p>
+  <ul class="trace">
+    <li data-step="init"   data-state="pending"><span class="dot"></span>連線 LINE</li>
+    <li data-step="token"  data-state="pending"><span class="dot"></span>確認身分</li>
+    <li data-step="member" data-state="pending"><span class="dot"></span>檢查會員資格</li>
+    <li data-step="go"     data-state="pending"><span class="dot"></span>前往頁面</li>
+  </ul>
+  <p class="err" id="check-err" hidden></p>
+  <pre id="diag" hidden></pre>
+</section>
+
+<section id="view-form" hidden>
+  <p class="eyebrow">加入會員</p>
+  <h1>填寫基本資料</h1>
+  <p class="lede">只需填寫一次，之後系統會自動記得您。</p>
+  <div class="notice" id="gate-notice" hidden>這個頁面僅開放給會員。完成登錄後會直接帶您前往。</div>
+  <div class="card">
+    <div class="field">
+      <label for="f-name">姓名<span class="req">*</span></label>
+      <input type="text" id="f-name" autocomplete="name">
+    </div>
+    <div class="field">
+      <label for="f-phone">手機號碼<span class="req">*</span></label>
+      <input type="tel" id="f-phone" inputmode="numeric" autocomplete="tel" placeholder="0912345678">
+      <p class="hint">作為聯絡與課程通知之用，請填寫常用號碼。</p>
+    </div>
+    <div class="field">
+      <label for="f-email">Email</label>
+      <input type="email" id="f-email" autocomplete="email">
+    </div>
+    <label class="consent">
+      <input type="checkbox" id="f-consent">
+      <span>我同意提供以上資料，作為課程報名與通知之用。</span>
+    </label>
+    <button id="submit">完成登錄</button>
+    <p class="err" id="form-err" hidden></p>
+  </div>
+</section>
+
+<section id="view-done" hidden>
+  <p class="eyebrow">加入會員</p>
+  <h1>登錄完成</h1>
+  <p class="lede" id="done-msg">您已成為會員，現在可以使用選單中的所有功能。</p>
+</section>
+
+<script>
+const $ = s => document.querySelector(s);
+const PAGE = new URLSearchParams(location.search).get("page") || "join";   // join / index / docs / signup
+let idToken = null;
+const DIAG = [];
+const log = m => DIAG.push(m);
+
+const step = (n, s) => { const el = document.querySelector(`[data-step="${n}"]`); if (el) el.dataset.state = s; };
+const show = v => ["check","form","done"].forEach(x => $("#view-"+x).hidden = (x !== v));
+
+function fail(n, msg){
+  step(n, "fail");
+  show("check");
+  $("#check-err").textContent = msg;
+  $("#check-err").hidden = false;
+  $("#diag").textContent = "診斷紀錄（截圖給管理員）\n" + DIAG.join("\n");
+  $("#diag").hidden = false;
+}
+
+// Content-Type 必須是 text/plain，否則會觸發 Apps Script 不支援的 CORS preflight
+async function callGas(payload){
+  const res = await fetch(GAS_URL, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  return res.json();
+}
+
+// 前往目的地：報名課程直接給表單網址；其他頁面用一次性通行碼
+function goTo(r){
+  step("go", "active");
+  location.href = r.url
+    ? r.url
+    : `${GAS_URL}?t=${encodeURIComponent(r.nonce)}&page=${encodeURIComponent(PAGE)}`;
+}
+
+async function main(){
+  log("page = " + PAGE);
+  log("LIFF_ID = " + LIFF_ID);
+
+  step("init", "active");
+  if (typeof liff === "undefined") return fail("init", "LINE 元件載入失敗，請檢查網路後重新開啟。");
+  try {
+    await liff.init({ liffId: LIFF_ID });
+    log("liff.init OK / isInClient = " + liff.isInClient());
+  } catch (e) {
+    log("liff.init 失敗：" + (e.message || e));
+    return fail("init", "無法連線 LINE，請從 LINE 選單開啟此頁面。");
+  }
+  step("init", "done");
+
+  step("token", "active");
+  if (!liff.isLoggedIn()) { log("未登入 → 導向登入"); liff.login({ redirectUri: location.href }); return; }
+  idToken = liff.getIDToken();
+  log("idToken = " + (idToken ? "OK" : "null（LIFF 的 Scope 需勾選 openid）"));
+  if (!idToken) return fail("token", "登入權限不足，請聯絡管理員。");
+  step("token", "done");
+
+  step("member", "active");
+  let r;
+  try { r = await callGas({ action: "check", idToken, page: PAGE }); }
+  catch (e) { log("check 失敗：" + e.message); return fail("member", "連線逾時，請檢查網路後重試。"); }
+  log("check 回應：" + JSON.stringify(r));
+  if (!r.ok) return fail("member", r.error || "驗證失敗，請重新開啟此頁面。");
+  step("member", "done");
+
+  if (PAGE === "join") {
+    if (r.member) { $("#done-msg").textContent = r.name + " 您好，您已是會員，不需要重複登錄。"; show("done"); }
+    else show("form");
+    return;
+  }
+
+  if (r.member) goTo(r);
+  else { $("#gate-notice").hidden = false; show("form"); }
+}
+
+$("#submit").addEventListener("click", async () => {
+  const name  = $("#f-name").value.trim();
+  const phone = $("#f-phone").value.trim();
+  const email = $("#f-email").value.trim();
+  const err = $("#form-err"), btn = $("#submit");
+
+  const bad = !name ? "請填寫姓名。"
+    : !/^09\d{8}$/.test(phone.replace(/\D/g, "")) ? "手機號碼格式不正確，請填寫 10 碼數字。"
+    : email && !/^\S+@\S+\.\S+$/.test(email) ? "Email 格式不正確。"
+    : !$("#f-consent").checked ? "請勾選同意後再送出。" : null;
+  if (bad) { err.textContent = bad; err.hidden = false; return; }
+
+  err.hidden = true; btn.disabled = true; btn.textContent = "登錄中…";
+  try {
+    const r = await callGas({ action: "join", idToken, name, phone, email, page: PAGE });
+    if (!r.ok) throw new Error(r.error || "登錄失敗");
+    if (PAGE === "join") { $("#done-msg").textContent = r.name + " 您好，已完成登錄，感謝您的填寫。"; show("done"); }
+    else goTo(r);
+  } catch (e) {
+    err.textContent = e.message + "，請稍後再試。";
+    err.hidden = false; btn.disabled = false; btn.textContent = "完成登錄";
+  }
+});
+
+main();
+</script>
+</body>
+</html>
