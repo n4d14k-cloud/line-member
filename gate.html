@@ -181,6 +181,24 @@ async function main(){
   idToken = liff.getIDToken();
   log("idToken = " + (idToken ? "OK" : "null（LIFF 的 Scope 需勾選 openid）"));
   if (!idToken) return fail("token", "登入權限不足，請聯絡管理員。");
+
+  // 電腦瀏覽器會記住舊的登入，ID token 約一小時就過期 → 自動重新登入一次
+  const dec = liff.getDecodedIDToken();
+  const expired = dec && dec.exp * 1000 < Date.now() + 60000;
+  log("idToken 到期 = " + (dec ? new Date(dec.exp * 1000).toLocaleString() : "?") + (expired ? "（已過期）" : ""));
+  if (expired && !liff.isInClient()) {
+    let tried = false;
+    try { tried = sessionStorage.getItem("relogin") === "1"; } catch (e) {}
+    if (!tried) {
+      try { sessionStorage.setItem("relogin", "1"); } catch (e) {}
+      log("已過期 → 重新登入");
+      liff.logout();
+      liff.login({ redirectUri: location.href });
+      return;
+    }
+    log("重新登入後仍過期（請檢查電腦時間是否正確）");
+  }
+  try { sessionStorage.removeItem("relogin"); } catch (e) {}
   step("token", "done");
 
   step("member", "active");
